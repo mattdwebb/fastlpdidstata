@@ -5,7 +5,7 @@ program define fastlpdid, eclass sortpreserve
         WINDOW(numlist integer min=2 max=2) [TREATment(varname numeric) ///
         GVAR(varname numeric) CLuster(varname) COVariates(varlist numeric) ///
         WEIGHTing(string) COVLag(integer 1) DATAMode(string) ///
-        INference(string) ASSIGNments(name) NULL(real 0)]
+        INference(string) ASSIGNments(name) NULL(real 0) SCALAROnly]
     if `null'!=0 {
         di as error "UNSUPPORTED: only null(0); nonzero sharp-null adjustment not implemented"
         exit 198
@@ -15,6 +15,7 @@ program define fastlpdid, eclass sortpreserve
     if "`weighting'"!="" local opts `opts' weighting(`weighting')
     if "`datamode'"!="" local opts `opts' datamode(`datamode')
     if "`covariates'"!="" local opts `opts' covariates(`covariates')
+    if "`scalaronly'"!="" local opts `opts' scalaronly
     local base `opts'
     if "`gvar'"!="" local opts `opts' gvar(`gvar')
     if "`treatment'"!="" local opts `opts' treatment(`treatment')
@@ -26,7 +27,9 @@ program define fastlpdid, eclass sortpreserve
         if inlist("`m'","jackknife") local wantjk=1
         if inlist("`m'","ri_beta","ri_t_native") local wantri=1
     }
-    quietly _fastlpdid_point `opts'
+    local pointopt
+    if "`inference'"=="point" local pointopt point
+    quietly _fastlpdid_point `opts' `pointopt'
     tempname saved obsb obss jse jkvals
     estimates store `saved'
     scalar `obsb'=e(estimate)
@@ -69,7 +72,9 @@ program define fastlpdid, eclass sortpreserve
                 quietly replace `assigned'=`assignments'[`r',`g'] if `cg'==`g'
             }
             local ropts `base' gvar(`assigned')
-            quietly _fastlpdid_point `ropts'
+            local drawopt
+            if !strpos("`inference'","ri_t_native") local drawopt point
+            quietly _fastlpdid_point `ropts' `drawopt'
             local b=e(estimate)-`null'
             local s=e(native_se)
             matrix `draws'[`r',1]=`b'
@@ -106,7 +111,7 @@ end
 program define _fastlpdid_jk, rclass
     version 16
     syntax, CL(varname) OPTIONS(string)
-    quietly _fastlpdid_point `options'
+    quietly _fastlpdid_point `options' point
     tempname fullb
     scalar `fullb'=e(estimate)
     quietly levelsof `cl', local(groups)
@@ -118,7 +123,7 @@ program define _fastlpdid_jk, rclass
         local ++j
         preserve
         quietly keep if `cl'!=`g'
-        capture quietly _fastlpdid_point `options'
+        capture quietly _fastlpdid_point `options' point
         local rc=_rc
         if !`rc' matrix `vals'[`j',1]=e(estimate)
         restore
@@ -141,7 +146,7 @@ program define _fastlpdid_point, eclass sortpreserve
     syntax varname(numeric), Unit(varname numeric) Time(varname numeric) ///
         WINDOW(numlist integer min=2 max=2) [TREATment(varname numeric) ///
         GVAR(varname numeric) CLuster(varname) COVariates(varlist numeric) ///
-        WEIGHTing(string) COVLag(integer 1) DATAMode(string)]
+        WEIGHTing(string) COVLag(integer 1) DATAMode(string) SCALAROnly POINT]
     if "`weighting'" == "" local weighting reweighted
     if !inlist("`weighting'", "reweighted", "variance") error 198
     if !inlist("`datamode'", "", "auto", "panel") {
@@ -191,8 +196,10 @@ program define _fastlpdid_point, eclass sortpreserve
         local xopt
         if "`xs'"!="" local xopt xs(`xs')
         tempname results pooled ans b V
+        local pointopt `point'
         local rows = `high'-`low'+1
         matrix `results' = J(`rows',5,.)
+        if "`scalaronly'"=="" {
         forvalues h = `low'/`high' {
             local row = `h'-`low'+1
             matrix `results'[`row',1] = `h'
@@ -210,7 +217,7 @@ program define _fastlpdid_point, eclass sortpreserve
             if `end'==0 gen byte `ok' = `dt'==1 | `d'==0
             else gen byte `ok' = `dt'==1 | F`end'.`d'==0
             markout `ok' `yy' `dt' `xs' `c'
-            capture _fastlpdid_reg `yy', d(`dt') time(`time') cl(`c') ok(`ok') `xopt' weighting(`weighting')
+            capture _fastlpdid_reg `yy', d(`dt') time(`time') cl(`c') ok(`ok') `xopt' weighting(`weighting') `pointopt'
             if !_rc {
                 matrix `ans' = r(result)
                 forvalues j=1/4 {
@@ -218,6 +225,7 @@ program define _fastlpdid_point, eclass sortpreserve
                 }
             }
             drop `yy' `ok'
+        }
         }
         gen double `yy' = 0
         forvalues h=`start'/`high' {
@@ -228,7 +236,7 @@ program define _fastlpdid_point, eclass sortpreserve
         if `high'==0 gen byte `ok' = `dt'==1 | `d'==0
         else gen byte `ok' = `dt'==1 | F`high'.`d'==0
         markout `ok' `yy' `dt' `xs' `c'
-        _fastlpdid_reg `yy', d(`dt') time(`time') cl(`c') ok(`ok') `xopt' weighting(`weighting')
+        _fastlpdid_reg `yy', d(`dt') time(`time') cl(`c') ok(`ok') `xopt' weighting(`weighting') `pointopt'
         matrix `pooled' = r(result)
         matrix `b' = `pooled'[1,1]
         matrix colnames `b' = pooled
@@ -242,7 +250,8 @@ program define _fastlpdid_point, eclass sortpreserve
         levelsof `time' if `ok' & `dt'==1, local(pooledcohorts)
     }
     restore
-    ereturn post `b' `V', obs(`N')
+    if "`point'"=="" ereturn post `b' `V', obs(`N')
+    else ereturn post `b', obs(`N')
     ereturn scalar estimate = `pooled'[1,1]
     ereturn scalar native_se = `pooled'[1,2]
     ereturn scalar N_clust = `G'
@@ -255,7 +264,9 @@ program define _fastlpdid_point, eclass sortpreserve
         ereturn scalar native_p=2*ttail(`G'-1,abs(`pooled'[1,1]/`pooled'[1,2]))
     }
     else ereturn scalar native_p=2*normal(-abs(`pooled'[1,1]/`pooled'[1,2]))
-    ereturn matrix horizons = `results'
+    if "`scalaronly'"=="" ereturn matrix horizons = `results'
+    local horizon_output=cond("`scalaronly'"=="","requested window","not requested; pooled scalar only")
+    ereturn local horizon_output "`horizon_output'"
     ereturn local weighting "`weighting'"
     ereturn local target_label "`weighting' pooled LP-DiD ATT [`start',`high']"
     ereturn local validation "Official lpdid 1.1.0 deterministic fixture; not full certification"
@@ -266,7 +277,7 @@ end
 program define _fastlpdid_reg, rclass sortpreserve
     version 16
     syntax varname, D(varname) Time(varname) CL(varname) OK(varname) ///
-        WEIGHTing(string) [XS(varlist)]
+        WEIGHTing(string) [XS(varlist) POINT]
     tempvar n nt w
     quietly {
         bysort `time': egen double `n' = total(`ok')
@@ -283,7 +294,7 @@ program define _fastlpdid_reg, rclass sortpreserve
     }
     tempname ans
     local ra = "`weighting'"=="reweighted" & "`xs'"!=""
-    mata: _fastlpdid_solve("`varlist'","`d'","`time'","`cl'","`xs'","`w'","`ok'",`ra',"`ans'")
+    mata: _fastlpdid_solve("`varlist'","`d'","`time'","`cl'","`xs'","`w'","`ok'",`ra',("`point'"==""),"`ans'")
     if missing(`ans'[1,1]) {
         di as error "IDENTIFICATION_FAILURE: singular design or no clean comparison"
         exit 498
@@ -307,7 +318,7 @@ void _fastlpdid_checkassign(string scalar an, string scalar on)
 
 void _fastlpdid_solve(string scalar yn, string scalar dn, string scalar tn,
     string scalar cn, string scalar xn, string scalar wn, string scalar sn,
-    real scalar ra, string scalar result)
+    real scalar ra, real scalar native, string scalar result)
 {
     real matrix X, FE, B, X0
     real colvector y,d,t,c,w,times,clusters,b,r,s,cs,ix
@@ -327,19 +338,22 @@ void _fastlpdid_solve(string scalar yn, string scalar dn, string scalar tn,
         if(rank(X0)<cols(X0)) return
         B=invsym(cross(X0,X0)); b=B*cross(X0,y[ix])
         r=y-X*b; ix=selectindex(d:==1); est=mean(r[ix]); m=mean(X[ix,])
-        s=(d:*(r:-est)-(1:-d):*r:*(X*B*m')*sum(d))/sum(d)
+        if(native) s=(d:*(r:-est)-(1:-d):*r:*(X*B*m')*sum(d))/sum(d)
         correction=1
     }
     else {
         X=d,X; K=cols(X)
         if(rank(X)<K) return
         B=invsym(cross(X,w,X)); b=B*cross(X,w,y); est=b[1]
-        s=(X*B[,1]):*w:*(y-X*b)
+        if(native) s=(X*B[,1]):*w:*(y-X*b)
         correction=G/(G-1)*(N-1)/(N-K)
     }
+    se=.
+    if(native) {
     cs=J(G,1,0)
     for(j=1;j<=G;j++) cs[j]=sum(select(s,c:==clusters[j]))
     se=sqrt(correction*cross(cs,cs))
+    }
     st_matrix(result,(est,se,N,G))
 }
 end

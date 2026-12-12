@@ -6,3 +6,6 @@ d Native reference LP-DiD; supported implementation; see VALIDATION.md
 f fastlpdid.ado
 f fastlpdid.sthlp
 f LICENSE
+f _fastlpdid_prepare.ado
+f _fastlpdid_cached.ado
+f fastlpdid_prepared.mata

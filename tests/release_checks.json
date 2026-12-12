@@ -1,7 +1,8 @@
 {
   "tests": [
     "test.do",
-    "inference_test.do"
+    "inference_test.do",
+    "tests/prepared_inference.do"
   ],
   "cwd": "."
 }
