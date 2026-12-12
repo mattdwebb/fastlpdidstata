@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased: prepared estimation
+
+Prepared scalar LP-DiD. See [performance and exactness notes](PERFORMANCE.md).
+
+
 ## 0.1.0 Development (2026-09-29)
 
 Native absorbing-panel pooled and horizon LP-DiD in Python/R/Stata.
